@@ -7,12 +7,15 @@
 ## 功能
 
 - Web 页面添加和移除监控仓库
+- Web 页面可随时编辑已监控仓库的环境变量，并立即重部署
+- 支持用户名/密码登录鉴权，未登录时无法访问页面和 API
 - 仅支持 GitHub 仓库地址
 - 支持填写分支名，默认 `main`
 - 首次添加仓库时，必须在页面配置环境变量
 - 环境变量按 `.env` 格式填写，并在部署时写入克隆目录下的 `.env`
 - 每 5 秒自动轮询一次远端最新提交
 - 检测到新提交后自动执行 Docker Compose 重部署
+- 页面展示面板公网访问地址，以及各仓库暴露端口对应的公网访问地址
 - 页面展示仓库状态、最近提交、最近部署时间、错误信息和系统日志
 
 ## 工作方式
@@ -21,6 +24,7 @@
 2. 服务保存监控配置到内存
 3. 后台轮询远端分支最新提交
 4. 如果提交发生变化：
+   - 先在旧工作目录执行 `docker compose down --remove-orphans`
    - 删除旧工作目录
    - 重新克隆仓库到 `workspaces/<repo-id>`
    - 写入 `.env`
@@ -53,6 +57,16 @@ npm start
 
 - `HOST=0.0.0.0`
 - `PORT=666`
+- 可选: `PUBLIC_BASE_URL=https://your-domain.example.com:666`
+- 可选: `PUBLIC_HOST=your-domain.example.com`
+- 可选: `AUTH_USERNAME=admin`
+- 可选: `AUTH_PASSWORD=请自行设置强密码`
+- 可选: `AUTH_SESSION_SECRET=建议单独设置`
+
+说明：
+
+- 只要设置了 `AUTH_PASSWORD`，面板和 API 就会强制登录
+- 如果 `AUTH_PASSWORD` 为空，则鉴权关闭，行为与之前一致
 
 浏览器访问：
 
@@ -101,6 +115,10 @@ API_BASE_URL=https://api.example.com
 
 返回已配置仓库的简要信息。
 
+### `GET /api/repos/:id`
+
+返回指定仓库的完整编辑信息，包括当前保存的环境变量文本。
+
 ### `POST /api/repos`
 
 添加一个新的监控仓库。
@@ -119,9 +137,25 @@ API_BASE_URL=https://api.example.com
 
 移除一个监控仓库，并删除对应工作目录。
 
+### `PUT /api/repos/:id`
+
+更新指定仓库的环境变量，并立即触发一次重部署。
+
 ### `GET /api/status`
 
-返回系统状态、仓库状态和系统日志。
+返回系统状态、面板公网访问地址、仓库状态和系统日志。
+
+### `GET /api/auth/status`
+
+返回当前鉴权状态和登录信息。
+
+### `POST /api/auth/login`
+
+使用用户名和密码登录，成功后写入会话 Cookie。
+
+### `POST /api/auth/logout`
+
+清除当前登录会话。
 
 ### `POST /api/check`
 
@@ -155,7 +189,11 @@ sudo bash scripts/cicd-docker-install.sh
 - `workspaces/` 是运行时目录，默认不会提交到 Git
 - 当前只支持 GitHub 仓库
 - 当前重部署策略是“删目录后重新克隆”，不是增量拉取
+- 删除仓库或重新部署前，会先尝试执行一次 `docker compose down --remove-orphans`
 - 如果目标仓库的 Docker Compose 配置有问题，部署会直接失败并记录错误
+- 如果目标仓库写死了 `container_name`，且机器上已存在同名容器，系统会强制删除旧容器后重试部署
+- 公网访问地址会优先使用 `PUBLIC_BASE_URL` / `PUBLIC_HOST`，否则按当前请求主机或公网 IP 自动推断
+- 为了支持在线编辑变量，服务端会把当前仓库保存的 `.env` 内容返回给已登录用户
 - 页面自动轮询间隔固定为 5 秒
 
 ## 常见问题

@@ -1,0 +1,24 @@
+services:
+  deploy-nexus:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: deploy-nexus
+    restart: unless-stopped
+    working_dir: /root/deploy-nexus
+    environment:
+      HOST: 0.0.0.0
+      PORT: 666
+      AUTH_USERNAME: ${AUTH_USERNAME:-admin}
+      AUTH_PASSWORD: ${AUTH_PASSWORD:-}
+      AUTH_SESSION_SECRET: ${AUTH_SESSION_SECRET:-}
+    ports:
+      - "666:666"
+    volumes:
+      - .:/root/deploy-nexus
+      - deploy_nexus_node_modules:/root/deploy-nexus/node_modules
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: ["/usr/local/bin/docker-entrypoint.sh"]
+
+volumes:
+  deploy_nexus_node_modules:

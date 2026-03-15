@@ -157,6 +157,41 @@
         color: var(--muted);
       }
 
+      .access-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        max-width: 100%;
+        padding: 8px 12px;
+        border-radius: 999px;
+        border: 1px solid #c9dbe5;
+        background: rgba(255, 255, 255, 0.72);
+        color: #0f4e6e;
+        font-size: 13px;
+        font-weight: 600;
+        text-decoration: none;
+      }
+
+      .access-chip span {
+        color: var(--muted);
+        font-weight: 500;
+      }
+
+      .toolbar-btn {
+        border: 1px solid #d4e4ee;
+        background: rgba(255, 255, 255, 0.72);
+        color: #184f6f;
+        border-radius: 999px;
+        padding: 8px 12px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .toolbar-btn:hover {
+        background: rgba(255, 255, 255, 0.9);
+      }
+
       .panel {
         margin-top: 16px;
         background: var(--surface);
@@ -169,7 +204,7 @@
 
       .repo-form {
         display: grid;
-        grid-template-columns: 1fr 180px 170px;
+        grid-template-columns: 1fr 180px 220px;
         gap: 12px;
         align-items: end;
       }
@@ -251,6 +286,25 @@
         cursor: progress;
         transform: none;
         box-shadow: none;
+      }
+
+      .btn-secondary {
+        color: var(--text);
+        background: #eaf4fa;
+      }
+
+      .btn-secondary:hover {
+        background: #d9edf9;
+        box-shadow: 0 12px 20px rgba(87, 141, 171, 0.2);
+      }
+
+      .form-actions {
+        display: grid;
+        gap: 10px;
+      }
+
+      .form-actions .btn[hidden] {
+        display: none;
       }
 
       .form-status {
@@ -414,6 +468,28 @@
         background: #ffe7e3;
       }
 
+      .edit-btn {
+        border: 1px solid #bdd8eb;
+        background: #eff8ff;
+        color: #0f5b83;
+        border-radius: 9px;
+        padding: 6px 10px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .edit-btn:hover {
+        background: #def1ff;
+      }
+
+      .repo-action-row {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 8px;
+      }
+
       .repo-grid {
         margin-top: 12px;
         display: grid;
@@ -457,6 +533,30 @@
 
       .repo-env {
         margin-top: 8px;
+      }
+
+      .repo-access {
+        margin-top: 10px;
+      }
+
+      .access-list {
+        display: grid;
+        gap: 8px;
+        margin-top: 8px;
+      }
+
+      .access-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        max-width: 100%;
+        color: #0f5b83;
+        text-decoration: none;
+        word-break: break-all;
+      }
+
+      .access-link:hover {
+        text-decoration: underline;
       }
 
       .logs {
@@ -570,6 +670,12 @@
         <div class="hero-meta">
           <span id="systemBadge" class="badge badge-idle">系统空闲</span>
           <span id="lastUpdated" class="meta-item">最近同步: -</span>
+          <span id="currentUser" class="meta-item" hidden></span>
+          <a id="publicPanelUrl" class="access-chip" href="#" target="_blank" rel="noreferrer noopener">
+            <span>公网访问</span>
+            <strong>-</strong>
+          </a>
+          <button id="logoutBtn" class="toolbar-btn" type="button" hidden>退出登录</button>
         </div>
       </header>
 
@@ -583,7 +689,10 @@
             <span>分支</span>
             <input id="branch" type="text" placeholder="main" />
           </label>
-          <button id="saveBtn" class="btn" type="submit">添加到监控</button>
+          <div class="form-actions">
+            <button id="saveBtn" class="btn" type="submit">添加到监控</button>
+            <button id="cancelEditBtn" class="btn btn-secondary" type="button" hidden>取消编辑</button>
+          </div>
           <label class="field field-wide">
             <span>环境变量</span>
             <textarea
@@ -591,7 +700,7 @@
               required
               placeholder="例如&#10;NODE_ENV=production&#10;PORT=3000&#10;API_BASE_URL=https://api.example.com"
             ></textarea>
-            <p class="field-hint">首次添加仓库时必须在页面配置环境变量，按 `.env` 格式填写，每行一个 `KEY=value`。后续自动重部署会沿用当前配置。</p>
+            <p id="formHint" class="field-hint">首次添加仓库时必须在页面配置环境变量，按 `.env` 格式填写，每行一个 `KEY=value`。后续可直接编辑变量并立即重部署。</p>
           </label>
         </form>
         <p id="formStatus" class="form-status"></p>
