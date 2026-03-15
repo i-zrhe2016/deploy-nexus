@@ -9,6 +9,31 @@ const PORT = process.env.PORT || 666;
 const HOST = process.env.HOST || "0.0.0.0";
 const WORK_ROOT = path.join(__dirname, "workspaces");
 const COMPOSE_FILE_NAMES = ["compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml"];
+const COMPOSE_ENV_PASSTHROUGH_KEYS = new Set([
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "TERM",
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  "LANG",
+  "LC_ALL",
+  "SSL_CERT_FILE",
+  "SSL_CERT_DIR",
+  "NODE_EXTRA_CA_CERTS",
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "NO_PROXY",
+  "ALL_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "no_proxy",
+  "all_proxy"
+]);
+const COMPOSE_ENV_PASSTHROUGH_PREFIXES = ["DOCKER_", "COMPOSE_"];
 const PUBLIC_BASE_URL = String(process.env.PUBLIC_BASE_URL || "").trim();
 const PUBLIC_HOST = String(process.env.PUBLIC_HOST || "").trim();
 const PUBLIC_IP_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -134,6 +159,50 @@ function toSingleLine(text) {
   return String(text || "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function parseEnvTextEntries(rawEnvText) {
+  const env = {};
+  const lines = String(rawEnvText || "").replace(/\r\n?/g, "\n").split("\n");
+
+  for (const originalLine of lines) {
+    const trimmedLine = originalLine.trim();
+    if (!trimmedLine || trimmedLine.startsWith("#")) {
+      continue;
+    }
+
+    const line = trimmedLine.startsWith("export ") ? trimmedLine.slice("export ".length).trimStart() : originalLine;
+    const equalIndex = line.indexOf("=");
+    if (equalIndex <= 0) {
+      continue;
+    }
+
+    const key = line.slice(0, equalIndex).trim();
+    env[key] = line.slice(equalIndex + 1);
+  }
+
+  return env;
+}
+
+function buildComposeCommandEnv(repo, cwd) {
+  const env = {
+    PWD: cwd
+  };
+
+  for (const [key, value] of Object.entries(process.env)) {
+    if (
+      value !== undefined &&
+      (COMPOSE_ENV_PASSTHROUGH_KEYS.has(key) || COMPOSE_ENV_PASSTHROUGH_PREFIXES.some((prefix) => key.startsWith(prefix)))
+    ) {
+      env[key] = value;
+    }
+  }
+
+  // Compose interpolation prefers the process environment over .env files.
+  return {
+    ...env,
+    ...parseEnvTextEntries(repo?.envFileContent)
+  };
 }
 
 function isIpv4Address(value) {
@@ -542,10 +611,11 @@ function normalizeEnvText(rawEnvText) {
   };
 }
 
-function runCommand(command, args, cwd) {
+function runCommand(command, args, cwd, options = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd,
+      env: options.env || process.env,
       shell: false
     });
 
@@ -577,6 +647,12 @@ function runCommand(command, args, cwd) {
   });
 }
 
+function runComposeCommand(repo, composeArgs, cwd) {
+  return runCommand("docker", ["compose", ...composeArgs], cwd, {
+    env: buildComposeCommandEnv(repo, cwd)
+  });
+}
+
 async function stopPreviousDeployment(repo, options = {}) {
   const cloneDir = getRepoDir(repo);
   if (!(await hasComposeFile(cloneDir))) {
@@ -585,7 +661,7 @@ async function stopPreviousDeployment(repo, options = {}) {
 
   addRepoLog(repo, options.startMessage || "停止旧版 Docker Compose 服务");
   try {
-    await runCommand("docker", ["compose", "down", "--remove-orphans"], cloneDir);
+    await runComposeCommand(repo, ["down", "--remove-orphans"], cloneDir);
     addRepoLog(repo, options.successMessage || "旧版 Docker Compose 服务已停止。");
     return true;
   } catch (error) {
@@ -747,7 +823,7 @@ async function runComposeUpWithConflictCleanup(repo, cloneDir) {
 
   while (attemptedConflicts.size < 5) {
     try {
-      await runCommand("docker", ["compose", "up", "--build", "-d"], cloneDir);
+      await runComposeCommand(repo, ["up", "--build", "-d"], cloneDir);
       return;
     } catch (error) {
       const conflictName = extractConflictingContainerName(error.message || error);
