@@ -2,10 +2,17 @@ const repoForm = document.getElementById("repoForm");
 const repoInput = document.getElementById("repoUrl");
 const branchInput = document.getElementById("branch");
 const envTextInput = document.getElementById("envText");
+const analyzeBtn = document.getElementById("analyzeBtn");
 const saveBtn = document.getElementById("saveBtn");
 const cancelEditBtn = document.getElementById("cancelEditBtn");
 const formHintEl = document.getElementById("formHint");
 const formStatusEl = document.getElementById("formStatus");
+const analysisCardEl = document.getElementById("analysisCard");
+const analysisSummaryEl = document.getElementById("analysisSummary");
+const analysisModeEl = document.getElementById("analysisMode");
+const analysisListEl = document.getElementById("analysisList");
+const analysisNotesEl = document.getElementById("analysisNotes");
+const analysisSourcesEl = document.getElementById("analysisSources");
 const repoListEl = document.getElementById("repoList");
 const logsEl = document.getElementById("logs");
 const systemBadgeEl = document.getElementById("systemBadge");
@@ -20,6 +27,10 @@ const statHealthyEl = document.getElementById("statHealthy");
 const POLL_INTERVAL_MS = 5000;
 
 let editingRepoId = "";
+let analysisInProgress = false;
+let autoAnalyzeTimer = 0;
+let lastSuggestedEnvText = "";
+let lastAnalysisKey = "";
 
 async function fetchJson(url, options = {}) {
   const res = await fetch(url, options);
@@ -70,6 +81,16 @@ function compactCommit(hash) {
   return text.length > 12 ? text.slice(0, 12) : text;
 }
 
+function normalizeMultilineText(value) {
+  return String(value || "").replace(/\r\n?/g, "\n").trim();
+}
+
+function buildAnalysisKey() {
+  const repoUrl = repoInput.value.trim().toLowerCase();
+  const branch = (branchInput.value.trim() || "main").toLowerCase();
+  return repoUrl ? `${repoUrl}#${branch}` : "";
+}
+
 function setFormStatus(message, type = "info") {
   formStatusEl.textContent = message;
   formStatusEl.classList.remove("error", "success", "loading");
@@ -77,6 +98,56 @@ function setFormStatus(message, type = "info") {
   if (type === "error" || type === "success" || type === "loading") {
     formStatusEl.classList.add(type);
   }
+}
+
+function resetAnalysis() {
+  analysisCardEl.hidden = true;
+  analysisSummaryEl.textContent = "";
+  analysisModeEl.textContent = "AI";
+  analysisModeEl.classList.remove("heuristic");
+  analysisListEl.innerHTML = "";
+  analysisNotesEl.innerHTML = "";
+  analysisSourcesEl.innerHTML = "";
+  lastAnalysisKey = "";
+}
+
+function renderAnalysis(analysis) {
+  const variables = Array.isArray(analysis.variables) ? analysis.variables : [];
+  const notes = Array.isArray(analysis.notes) ? analysis.notes : [];
+  const warnings = Array.isArray(analysis.warnings) ? analysis.warnings : [];
+  const sourceFiles = Array.isArray(analysis.sourceFiles) ? analysis.sourceFiles : [];
+  const mode = String(analysis.mode || "ai").toLowerCase();
+
+  analysisCardEl.hidden = false;
+  analysisSummaryEl.textContent = analysis.summary || "已生成环境变量建议。";
+  analysisModeEl.textContent = mode === "ai" ? "AI" : "规则";
+  analysisModeEl.classList.toggle("heuristic", mode !== "ai");
+
+  analysisListEl.innerHTML = variables
+    .slice(0, 8)
+    .map((entry) => {
+      const key = escapeHtml(entry.key || "");
+      const value = escapeHtml(entry.suggestedValue || "(留空)");
+      const reason = escapeHtml(entry.reason || "已识别该变量引用。");
+      return `
+        <article class="analysis-chip">
+          <p class="analysis-chip-k">${key}</p>
+          <p class="analysis-chip-v">建议值: ${value}</p>
+          <p class="analysis-chip-v">${reason}</p>
+        </article>
+      `;
+    })
+    .join("");
+
+  analysisNotesEl.innerHTML = [
+    ...notes.map((entry) => `<p class="analysis-line">${escapeHtml(entry)}</p>`),
+    ...warnings.map((entry) => `<p class="analysis-line warn">${escapeHtml(entry)}</p>`)
+  ].join("");
+
+  analysisSourcesEl.innerHTML = sourceFiles
+    .slice(0, 10)
+    .map((entry) => `<span class="analysis-source">${escapeHtml(entry)}</span>`)
+    .join("");
 }
 
 function getRepoTone(repo) {
@@ -233,11 +304,14 @@ function setEditMode(repo) {
   repoInput.value = repo.repoUrl || "";
   branchInput.value = repo.branch || "main";
   envTextInput.value = repo.envText || "";
+  lastSuggestedEnvText = normalizeMultilineText(repo.envText || "");
   repoInput.readOnly = true;
   branchInput.readOnly = true;
+  analyzeBtn.textContent = "重新分析仓库";
   saveBtn.textContent = "保存变量并重部署";
   cancelEditBtn.hidden = false;
-  formHintEl.textContent = "编辑模式下可直接修改当前仓库的环境变量，保存后会立即触发一次重部署。";
+  formHintEl.textContent = "编辑模式下可直接修改当前仓库的环境变量，保存后会立即触发一次重部署。也可以先点“重新分析仓库”生成推荐值，再手动确认。";
+  resetAnalysis();
 }
 
 function resetForm() {
@@ -247,9 +321,105 @@ function resetForm() {
   repoInput.value = "";
   branchInput.value = "main";
   envTextInput.value = "";
+  analyzeBtn.textContent = "AI 分析仓库";
   saveBtn.textContent = "添加到监控";
   cancelEditBtn.hidden = true;
+  lastSuggestedEnvText = "";
   formHintEl.textContent = "首次添加仓库时必须在页面配置环境变量，按 `.env` 格式填写，每行一个 `KEY=value`。后续可直接编辑变量并立即重部署。";
+  resetAnalysis();
+}
+
+async function requestRepoAnalysis({ auto = false } = {}) {
+  const repoUrl = repoInput.value.trim();
+  const branch = branchInput.value.trim() || "main";
+  const analysisKey = buildAnalysisKey();
+  const currentEnvText = normalizeMultilineText(envTextInput.value);
+
+  if (!repoUrl) {
+    if (!auto) {
+      throw new Error("请先输入仓库地址。");
+    }
+    return null;
+  }
+
+  if (auto) {
+    if (editingRepoId) {
+      return null;
+    }
+    if (analysisInProgress) {
+      return null;
+    }
+    if (currentEnvText && currentEnvText !== lastSuggestedEnvText) {
+      return null;
+    }
+    if (analysisKey && analysisKey === lastAnalysisKey && currentEnvText === lastSuggestedEnvText) {
+      return null;
+    }
+  }
+
+  analysisInProgress = true;
+  analyzeBtn.disabled = true;
+  setFormStatus(auto ? "正在自动分析仓库配置..." : "正在分析仓库配置并推荐变量...", "loading");
+
+  try {
+    const data = await fetchJson("/api/repo-analysis", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ repoUrl, branch })
+    });
+
+    const analysis = data.analysis || {};
+    if (analysis.envText) {
+      envTextInput.value = normalizeMultilineText(analysis.envText);
+      lastSuggestedEnvText = normalizeMultilineText(analysis.envText);
+    }
+    lastAnalysisKey = analysisKey;
+    renderAnalysis(analysis);
+    setFormStatus(
+      `${analysis.mode === "ai" ? "AI" : "规则"}分析完成，已推荐 ${Array.isArray(analysis.variables) ? analysis.variables.length : 0} 项变量。`,
+      "success"
+    );
+    return analysis;
+  } catch (error) {
+    if (!auto) {
+      throw error;
+    }
+    setFormStatus(`自动分析失败: ${error.message}`, "error");
+    return null;
+  } finally {
+    analysisInProgress = false;
+    analyzeBtn.disabled = false;
+  }
+}
+
+function scheduleAutoAnalysis() {
+  clearTimeout(autoAnalyzeTimer);
+  if (editingRepoId) {
+    return;
+  }
+
+  const analysisKey = buildAnalysisKey();
+  if (!analysisKey) {
+    return;
+  }
+
+  autoAnalyzeTimer = window.setTimeout(() => {
+    requestRepoAnalysis({ auto: true }).catch(() => {});
+  }, 700);
+}
+
+function handleRepoIdentityChange() {
+  if (editingRepoId) {
+    return;
+  }
+
+  const currentEnvText = normalizeMultilineText(envTextInput.value);
+  if (currentEnvText && currentEnvText === lastSuggestedEnvText) {
+    envTextInput.value = "";
+  }
+
+  resetAnalysis();
+  scheduleAutoAnalysis();
 }
 
 async function addRepo() {
@@ -335,6 +505,7 @@ repoForm.addEventListener("submit", async (event) => {
 
   const isEditing = Boolean(editingRepoId);
   saveBtn.disabled = true;
+  analyzeBtn.disabled = true;
   cancelEditBtn.disabled = true;
   setFormStatus(isEditing ? "正在保存变量并重部署..." : "正在添加仓库...", "loading");
 
@@ -349,6 +520,7 @@ repoForm.addEventListener("submit", async (event) => {
     setFormStatus(`${isEditing ? "更新失败" : "添加失败"}: ${error.message}`, "error");
   } finally {
     saveBtn.disabled = false;
+    analyzeBtn.disabled = false;
     cancelEditBtn.disabled = false;
   }
 });
@@ -368,6 +540,22 @@ logoutBtn.addEventListener("click", async () => {
     window.location.href = "/login";
   }
 });
+
+analyzeBtn.addEventListener("click", async () => {
+  analyzeBtn.disabled = true;
+  try {
+    await requestRepoAnalysis({ auto: false });
+  } catch (error) {
+    setFormStatus(`分析失败: ${error.message}`, "error");
+  } finally {
+    analyzeBtn.disabled = false;
+  }
+});
+
+repoInput.addEventListener("input", handleRepoIdentityChange);
+branchInput.addEventListener("input", handleRepoIdentityChange);
+repoInput.addEventListener("blur", scheduleAutoAnalysis);
+branchInput.addEventListener("blur", scheduleAutoAnalysis);
 
 repoListEl.addEventListener("click", async (event) => {
   const target = event.target;

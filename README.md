@@ -13,6 +13,7 @@
 - 支持填写分支名，默认 `main`
 - 首次添加仓库时，必须在页面配置环境变量
 - 环境变量按 `.env` 格式填写，并在部署时写入克隆目录下的 `.env`
+- 支持输入仓库地址后自动分析仓库配置，并推荐环境变量
 - 每 5 秒自动轮询一次远端最新提交
 - 检测到新提交后自动执行 Docker Compose 重部署
 - 部署成功后可自动把服务地址登记到 `link-deck`
@@ -69,6 +70,10 @@ npm start
 - 可选: `LINK_DECK_CATEGORY=Deploy Nexus`
 - 可选: `LINK_DECK_TIMEOUT_MS=5000`
 - 可选: `LINK_DECK_RETRY_COUNT=3`
+- 可选: `AI_ANALYZER_BASE_URL=https://api.openai.com/v1`
+- 可选: `AI_ANALYZER_API_KEY=<your-api-key>`
+- 可选: `AI_ANALYZER_MODEL=gpt-4.1-mini`
+- 可选: `AI_ANALYZER_TIMEOUT_MS=30000`
 
 说明：
 
@@ -77,6 +82,8 @@ npm start
 - `LINK_DECK_BASE_URL` 已设置时，会直接调用该地址下的 `/api/sites`
 - `LINK_DECK_BASE_URL` 为空时，会尝试从受监控仓库中找到 `LINK_DECK_REPO_URL` 对应的 `link-deck` 实例
 - 自动注册默认只同步每个仓库的主访问地址；若同名同分类条目已存在，会先删除旧地址再写入新地址
+- 已设置 `AI_ANALYZER_API_KEY` 时，页面会调用 OpenAI 兼容的 `/v1/chat/completions` 来分析仓库并生成 `.env` 推荐
+- 未设置 `AI_ANALYZER_API_KEY` 时，系统仍会自动扫描 `.env.example`、Compose、Dockerfile、README 和源码中的环境变量引用，并给出规则推荐
 
 浏览器访问：
 
@@ -118,6 +125,16 @@ API_BASE_URL=https://api.example.com
 - 不允许重复定义同名变量
 
 部署时，系统只在页面和接口中展示变量名与数量，不回显变量值。
+
+## AI 仓库分析
+
+在“添加仓库”表单中输入仓库地址后，页面会自动尝试分析目标仓库，并把推荐的 `.env` 内容直接回填到文本框。
+
+- 自动扫描 GitHub 仓库的 `.env.example`、Compose 文件、Dockerfile、README 和常见源码文件
+- 优先提取仓库里实际引用过的变量名，再生成推荐值
+- 对于无法推断的密钥类变量，会保留为空值，例如 `API_KEY=`
+- 自动分析不会覆盖你已经手动修改过的变量内容；若想重新生成，可手动点击“AI 分析仓库”
+- AI 调用失败时，会自动退回规则扫描结果，不会阻断后续添加仓库
 
 ## link-deck 自动注册
 

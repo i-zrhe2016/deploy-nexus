@@ -326,6 +326,115 @@
         color: var(--warn);
       }
 
+      .analysis-card {
+        margin-top: 12px;
+        padding: 14px;
+        border-radius: 14px;
+        border: 1px solid #d6e7f1;
+        background: linear-gradient(180deg, #f8fcff, #f3fbf8);
+      }
+
+      .analysis-card[hidden] {
+        display: none;
+      }
+
+      .analysis-top {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        align-items: flex-start;
+      }
+
+      .analysis-title {
+        margin: 0;
+        font-size: 13px;
+        font-weight: 700;
+        color: #0f5678;
+      }
+
+      .analysis-summary {
+        margin: 6px 0 0;
+        font-size: 13px;
+        color: var(--text);
+        line-height: 1.55;
+      }
+
+      .analysis-mode {
+        flex: 0 0 auto;
+        border-radius: 999px;
+        padding: 6px 10px;
+        font-size: 12px;
+        font-weight: 700;
+        background: #e0f2ff;
+        color: #0f5b83;
+      }
+
+      .analysis-mode.heuristic {
+        background: #fff1cf;
+        color: #8c6400;
+      }
+
+      .analysis-list {
+        margin: 12px 0 0;
+        display: grid;
+        gap: 8px;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .analysis-chip {
+        border-radius: 11px;
+        border: 1px solid #d9e8ef;
+        background: rgba(255, 255, 255, 0.88);
+        padding: 10px 11px;
+      }
+
+      .analysis-chip-k {
+        margin: 0;
+        font-size: 12px;
+        font-weight: 700;
+      }
+
+      .analysis-chip-v {
+        margin: 6px 0 0;
+        font-size: 12px;
+        color: var(--muted);
+        line-height: 1.45;
+        word-break: break-all;
+      }
+
+      .analysis-lines {
+        margin: 12px 0 0;
+        display: grid;
+        gap: 6px;
+      }
+
+      .analysis-line {
+        margin: 0;
+        font-size: 12px;
+        color: var(--muted);
+        line-height: 1.5;
+      }
+
+      .analysis-line.warn {
+        color: var(--warn);
+      }
+
+      .analysis-sources {
+        margin-top: 12px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .analysis-source {
+        border-radius: 999px;
+        border: 1px solid #d8e7ef;
+        background: rgba(255, 255, 255, 0.82);
+        padding: 5px 9px;
+        font-size: 11px;
+        color: #295d78;
+      }
+
       .stats {
         margin-top: 16px;
         display: grid;
@@ -655,6 +764,14 @@
           flex-direction: column;
           align-items: flex-start;
         }
+
+        .analysis-top {
+          flex-direction: column;
+        }
+
+        .analysis-list {
+          grid-template-columns: 1fr;
+        }
       }
     </style>
   </head>
@@ -690,6 +807,7 @@
             <input id="branch" type="text" placeholder="main" />
           </label>
           <div class="form-actions">
+            <button id="analyzeBtn" class="btn btn-secondary" type="button">AI 分析仓库</button>
             <button id="saveBtn" class="btn" type="submit">添加到监控</button>
             <button id="cancelEditBtn" class="btn btn-secondary" type="button" hidden>取消编辑</button>
           </div>
@@ -701,6 +819,18 @@
               placeholder="例如&#10;NODE_ENV=production&#10;PORT=3000&#10;API_BASE_URL=https://api.example.com"
             ></textarea>
             <p id="formHint" class="field-hint">首次添加仓库时必须在页面配置环境变量，按 `.env` 格式填写，每行一个 `KEY=value`。后续可直接编辑变量并立即重部署。</p>
+            <section id="analysisCard" class="analysis-card" hidden>
+              <div class="analysis-top">
+                <div>
+                  <p class="analysis-title">仓库分析建议</p>
+                  <p id="analysisSummary" class="analysis-summary"></p>
+                </div>
+                <span id="analysisMode" class="analysis-mode">AI</span>
+              </div>
+              <div id="analysisList" class="analysis-list"></div>
+              <div id="analysisNotes" class="analysis-lines"></div>
+              <div id="analysisSources" class="analysis-sources"></div>
+            </section>
           </label>
         </form>
         <p id="formStatus" class="form-status"></p>

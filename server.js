@@ -1,5 +1,6 @@
 const express = require("express");
 const fs = require("fs/promises");
+const os = require("os");
 const path = require("path");
 const { spawn } = require("child_process");
 const { createHash, createHmac, timingSafeEqual } = require("crypto");
@@ -8,6 +9,7 @@ const {
   choosePrimaryAccessUrl,
   syncLinkDeckSiteRegistration
 } = require("./linkDeck");
+const { analyzeRepoConfig } = require("./repoAnalysis");
 
 const app = express();
 const PORT = process.env.PORT || 666;
@@ -65,6 +67,13 @@ const LINK_DECK_REPO_URL = (() => {
 const LINK_DECK_CATEGORY = String(process.env.LINK_DECK_CATEGORY || "Deploy Nexus").trim() || "Deploy Nexus";
 const LINK_DECK_TIMEOUT_MS = Math.max(1000, Number.parseInt(process.env.LINK_DECK_TIMEOUT_MS || "5000", 10) || 5000);
 const LINK_DECK_RETRY_COUNT = Math.max(1, Number.parseInt(process.env.LINK_DECK_RETRY_COUNT || "3", 10) || 3);
+const AI_ANALYZER_BASE_URL = normalizeBaseUrl(process.env.AI_ANALYZER_BASE_URL || "https://api.openai.com/v1");
+const AI_ANALYZER_API_KEY = String(process.env.AI_ANALYZER_API_KEY || "").trim();
+const AI_ANALYZER_MODEL = String(process.env.AI_ANALYZER_MODEL || "gpt-4.1-mini").trim() || "gpt-4.1-mini";
+const AI_ANALYZER_TIMEOUT_MS = Math.max(
+  1000,
+  Number.parseInt(process.env.AI_ANALYZER_TIMEOUT_MS || "30000", 10) || 30000
+);
 
 const state = {
   repos: [],
@@ -979,6 +988,22 @@ async function getRemoteHeadCommit(repoUrl, branch) {
   return commit;
 }
 
+async function cloneRepoToTemporaryDir(repoUrl, branch) {
+  const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "deploy-nexus-analysis-"));
+
+  try {
+    await runCommand(
+      "git",
+      ["clone", "--depth", "1", "--branch", branch, "--single-branch", repoUrl, tempDir],
+      __dirname
+    );
+    return tempDir;
+  } catch (error) {
+    await fs.rm(tempDir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 async function fullRedeploy(repo) {
   const cloneDir = getRepoDir(repo);
   await fs.mkdir(WORK_ROOT, { recursive: true });
@@ -1091,6 +1116,49 @@ app.post("/api/auth/logout", (req, res) => {
 
 app.use(requireAuth);
 app.use(express.static(path.join(__dirname, "public")));
+
+app.post("/api/repo-analysis", async (req, res) => {
+  let repoUrl = "";
+  try {
+    repoUrl = normalizeRepoUrl(req.body.repoUrl);
+  } catch (error) {
+    return res.status(400).json({ error: error.message || "仓库地址不合法。" });
+  }
+
+  const branch = String(req.body.branch || "main").trim() || "main";
+  if (!branch) {
+    return res.status(400).json({ error: "分支不能为空。" });
+  }
+
+  let repoDir = "";
+  try {
+    repoDir = await cloneRepoToTemporaryDir(repoUrl, branch);
+    const analysis = await analyzeRepoConfig({
+      repoUrl,
+      branch,
+      repoDir,
+      aiConfig: {
+        baseUrl: AI_ANALYZER_BASE_URL,
+        apiKey: AI_ANALYZER_API_KEY,
+        model: AI_ANALYZER_MODEL,
+        timeoutMs: AI_ANALYZER_TIMEOUT_MS
+      }
+    });
+
+    res.json({
+      ok: true,
+      analysis
+    });
+  } catch (error) {
+    res.status(500).json({
+      error: toSingleLine(error.message || error) || "仓库分析失败。"
+    });
+  } finally {
+    if (repoDir) {
+      await fs.rm(repoDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+});
 
 function buildRepoConfigView(repo) {
   return {
