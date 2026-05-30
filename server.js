@@ -3,6 +3,11 @@ const fs = require("fs/promises");
 const path = require("path");
 const { spawn } = require("child_process");
 const { createHash, createHmac, timingSafeEqual } = require("crypto");
+const {
+  buildLinkDeckSitePayload,
+  choosePrimaryAccessUrl,
+  syncLinkDeckSiteRegistration
+} = require("./linkDeck");
 
 const app = express();
 const PORT = process.env.PORT || 666;
@@ -44,6 +49,22 @@ const AUTH_SESSION_TTL_MS = Math.max(1, Number(process.env.AUTH_SESSION_TTL_HOUR
 const AUTH_COOKIE_NAME = "deploy_nexus_auth";
 const AUTH_ENABLED = Boolean(AUTH_PASSWORD);
 const LOGIN_PAGE_PATH = path.join(__dirname, "public", "login.html");
+const LINK_DECK_BASE_URL = normalizeBaseUrl(process.env.LINK_DECK_BASE_URL || "");
+const LINK_DECK_REPO_URL = (() => {
+  const configuredRepo = String(process.env.LINK_DECK_REPO_URL || "i-zrhe2016/link-deck").trim();
+  if (!configuredRepo) {
+    return "";
+  }
+
+  try {
+    return normalizeRepoUrl(configuredRepo);
+  } catch {
+    return "";
+  }
+})();
+const LINK_DECK_CATEGORY = String(process.env.LINK_DECK_CATEGORY || "Deploy Nexus").trim() || "Deploy Nexus";
+const LINK_DECK_TIMEOUT_MS = Math.max(1000, Number.parseInt(process.env.LINK_DECK_TIMEOUT_MS || "5000", 10) || 5000);
+const LINK_DECK_RETRY_COUNT = Math.max(1, Number.parseInt(process.env.LINK_DECK_RETRY_COUNT || "3", 10) || 3);
 
 const state = {
   repos: [],
@@ -476,6 +497,20 @@ async function resolvePublicHost(req) {
   return fetchPublicIpAddress();
 }
 
+async function resolveRuntimePublicHost() {
+  if (PUBLIC_HOST) {
+    const hostInfo = parseHostInput(PUBLIC_HOST);
+    return hostInfo.hostname || PUBLIC_HOST;
+  }
+
+  if (PUBLIC_BASE_URL) {
+    const hostInfo = parseHostInput(PUBLIC_BASE_URL);
+    return hostInfo.hostname;
+  }
+
+  return fetchPublicIpAddress();
+}
+
 function getPanelPort(req, protocol) {
   const requestHostInfo = getRequestHostInfo(req);
   if (requestHostInfo.port) {
@@ -807,6 +842,85 @@ async function getRepoAccessUrls(repo, req, resolvedPublicHost = "") {
   });
 }
 
+function findLinkDeckRepo() {
+  if (!LINK_DECK_REPO_URL) {
+    return null;
+  }
+
+  return state.repos.find((repo) => repo.repoUrl === LINK_DECK_REPO_URL) || null;
+}
+
+async function resolveLinkDeckBaseUrl(resolvedPublicHost = "") {
+  if (LINK_DECK_BASE_URL) {
+    return LINK_DECK_BASE_URL;
+  }
+
+  const linkDeckRepo = findLinkDeckRepo();
+  if (!linkDeckRepo) {
+    return "";
+  }
+
+  const publicHost = resolvedPublicHost || (await resolveRuntimePublicHost());
+  if (!publicHost) {
+    return "";
+  }
+
+  const accessUrls = await getRepoAccessUrls(linkDeckRepo, null, publicHost);
+  const primaryAccessUrl = choosePrimaryAccessUrl(accessUrls);
+  return normalizeBaseUrl(primaryAccessUrl?.url || "");
+}
+
+async function registerRepoInLinkDeck(repo) {
+  if (repo.repoUrl === LINK_DECK_REPO_URL) {
+    addRepoLog(repo, "当前仓库是 link-deck，本次跳过自动注册。");
+    return;
+  }
+
+  const publicHost = await resolveRuntimePublicHost();
+  if (!publicHost) {
+    addRepoLog(repo, "无法解析公网主机名，跳过 link-deck 注册。");
+    return;
+  }
+
+  const linkDeckBaseUrl = await resolveLinkDeckBaseUrl(publicHost);
+  if (!linkDeckBaseUrl) {
+    addRepoLog(repo, "未找到可用的 link-deck 入口，跳过自动注册。");
+    return;
+  }
+
+  const accessUrls = await getRepoAccessUrls(repo, null, publicHost);
+  const primaryAccessUrl = choosePrimaryAccessUrl(accessUrls);
+  if (!primaryAccessUrl?.url) {
+    addRepoLog(repo, "未发现可公开访问的端口，跳过 link-deck 注册。");
+    return;
+  }
+
+  const site = buildLinkDeckSitePayload(repo, primaryAccessUrl, LINK_DECK_CATEGORY);
+
+  try {
+    const result = await syncLinkDeckSiteRegistration({
+      baseUrl: linkDeckBaseUrl,
+      site,
+      timeoutMs: LINK_DECK_TIMEOUT_MS,
+      retries: LINK_DECK_RETRY_COUNT
+    });
+
+    if (result.status === "created") {
+      addRepoLog(repo, `已注册到 link-deck: ${site.url}`);
+      return;
+    }
+
+    if (result.status === "updated") {
+      addRepoLog(repo, `已更新 link-deck 条目: ${site.url}`);
+      return;
+    }
+
+    addRepoLog(repo, `link-deck 已存在相同地址，跳过注册: ${site.url}`);
+  } catch (error) {
+    addRepoLog(repo, `同步到 link-deck 失败: ${toSingleLine(error.message || error)}`);
+  }
+}
+
 async function buildContainerConflictMessage(errorMessage) {
   const containerName = extractConflictingContainerName(errorMessage);
   if (!containerName) {
@@ -888,6 +1002,7 @@ async function fullRedeploy(repo) {
   await runComposeUpWithConflictCleanup(repo, cloneDir);
   repo.lastDeployedAt = new Date().toISOString();
   addRepoLog(repo, "docker compose 更新完成。");
+  await registerRepoInLinkDeck(repo);
 }
 
 async function checkAndDeployIfNeeded(repo) {

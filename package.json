@@ -4,7 +4,8 @@
   "description": "CI/CD monitor for GitHub repositories with auto redeploy via Docker Compose.",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node --test"
   },
   "dependencies": {
     "express": "^4.21.2"

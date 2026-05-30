@@ -15,6 +15,7 @@
 - 环境变量按 `.env` 格式填写，并在部署时写入克隆目录下的 `.env`
 - 每 5 秒自动轮询一次远端最新提交
 - 检测到新提交后自动执行 Docker Compose 重部署
+- 部署成功后可自动把服务地址登记到 `link-deck`
 - 页面展示面板公网访问地址，以及各仓库暴露端口对应的公网访问地址
 - 页面展示仓库状态、最近提交、最近部署时间、错误信息和系统日志
 
@@ -29,6 +30,7 @@
    - 重新克隆仓库到 `workspaces/<repo-id>`
    - 写入 `.env`
    - 执行 `docker compose up --build -d`
+   - 若检测到可用的 `link-deck` 入口，则自动登记部署后的主访问地址
 
 ## 运行要求
 
@@ -62,11 +64,19 @@ npm start
 - 可选: `AUTH_USERNAME=admin`
 - 可选: `AUTH_PASSWORD=请自行设置强密码`
 - 可选: `AUTH_SESSION_SECRET=建议单独设置`
+- 可选: `LINK_DECK_BASE_URL=https://links.example.com`
+- 可选: `LINK_DECK_REPO_URL=i-zrhe2016/link-deck`
+- 可选: `LINK_DECK_CATEGORY=Deploy Nexus`
+- 可选: `LINK_DECK_TIMEOUT_MS=5000`
+- 可选: `LINK_DECK_RETRY_COUNT=3`
 
 说明：
 
 - 只要设置了 `AUTH_PASSWORD`，面板和 API 就会强制登录
 - 如果 `AUTH_PASSWORD` 为空，则鉴权关闭，行为与之前一致
+- `LINK_DECK_BASE_URL` 已设置时，会直接调用该地址下的 `/api/sites`
+- `LINK_DECK_BASE_URL` 为空时，会尝试从受监控仓库中找到 `LINK_DECK_REPO_URL` 对应的 `link-deck` 实例
+- 自动注册默认只同步每个仓库的主访问地址；若同名同分类条目已存在，会先删除旧地址再写入新地址
 
 浏览器访问：
 
@@ -108,6 +118,15 @@ API_BASE_URL=https://api.example.com
 - 不允许重复定义同名变量
 
 部署时，系统只在页面和接口中展示变量名与数量，不回显变量值。
+
+## link-deck 自动注册
+
+如果你已经把 `https://github.com/i-zrhe2016/link-deck` 也交给 Deploy Nexus 管理，那么其他仓库部署成功后会自动尝试注册到这个链接面板。
+
+- 优先使用 `LINK_DECK_BASE_URL` 直连已部署的 `link-deck`
+- 若未设置 `LINK_DECK_BASE_URL`，则会在监控列表里查找 `LINK_DECK_REPO_URL`
+- 注册时使用仓库主访问地址；默认卡片名称为仓库名，非 `main` 分支会附带分支后缀
+- 同步失败不会中断本次部署，但会记录到仓库日志
 
 ## 接口
 
@@ -227,6 +246,12 @@ sudo bash scripts/cicd-docker-install.sh
 
 ```bash
 node server.js
+```
+
+运行测试：
+
+```bash
+npm test
 ```
 
 ## License
